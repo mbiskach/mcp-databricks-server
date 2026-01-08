@@ -1,7 +1,5 @@
 from typing import Optional
 import asyncio
-import os
-import re
 from mcp.server.fastmcp import FastMCP
 from databricks_formatter import format_query_results
 from databricks_sdk_utils import (
@@ -12,43 +10,7 @@ from databricks_sdk_utils import (
     get_uc_all_catalogs_summary,
     validate_table_name
 )
-
-
-# SQL query validation
-DEFAULT_ALLOWED_OPERATIONS = "SELECT,SHOW,DESCRIBE,WITH,EXPLAIN"
-
-
-def get_allowed_operations() -> set[str]:
-    """Load allowed SQL operations from environment or use defaults."""
-    ops = os.getenv("SQL_ALLOWED_OPERATIONS", DEFAULT_ALLOWED_OPERATIONS)
-    return {op.strip().upper() for op in ops.split(",") if op.strip()}
-
-
-def validate_sql_query(sql: str) -> tuple[bool, str | None]:
-    """
-    Validate that SQL query starts with an allowed operation.
-    Returns (is_valid, error_message).
-    """
-    allowed = get_allowed_operations()
-
-    # Normalize: strip whitespace and remove leading SQL comments
-    normalized = sql.strip()
-    # Remove -- style comments at start
-    while normalized.startswith("--"):
-        normalized = normalized.split("\n", 1)[-1].strip()
-    # Remove /* */ style comments at start
-    normalized = re.sub(r"^/\*.*?\*/\s*", "", normalized, flags=re.DOTALL).strip()
-
-    if not normalized:
-        return False, "Empty SQL query"
-
-    # Extract first word (the operation)
-    first_word = normalized.split()[0].upper() if normalized.split() else ""
-
-    if first_word not in allowed:
-        return False, f"SQL operation '{first_word}' is not allowed. Allowed operations: {', '.join(sorted(allowed))}"
-
-    return True, None
+from sql_validation import validate_sql_query, validate_select_query
 
 
 mcp = FastMCP("databricks")
@@ -117,6 +79,11 @@ async def create_view(
     if not is_valid:
         return f"Invalid view name: {error_msg}"
 
+    # Validate sql_query is a SELECT statement
+    is_valid, error_msg = validate_select_query(sql_query)
+    if not is_valid:
+        return f"Invalid sql_query: {error_msg}"
+
     # Construct CREATE VIEW statement
     create_stmt = "CREATE OR REPLACE VIEW" if replace_if_exists else "CREATE VIEW"
     full_sql = f"{create_stmt} {view_name} AS {sql_query}"
@@ -161,6 +128,11 @@ async def save_query_results(
     is_valid, error_msg = validate_table_name(table_name)
     if not is_valid:
         return f"Invalid table name: {error_msg}"
+
+    # Validate sql_query is a SELECT statement
+    is_valid, error_msg = validate_select_query(sql_query)
+    if not is_valid:
+        return f"Invalid sql_query: {error_msg}"
 
     # Escape single quotes in SQL for storage in TBLPROPERTIES (SQL standard: ' -> '')
     escaped_sql = sql_query.replace("'", "''")
