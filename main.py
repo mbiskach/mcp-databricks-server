@@ -9,7 +9,8 @@ from databricks_sdk_utils import (
     get_uc_catalog_details,
     get_uc_schema_details,
     execute_databricks_sql,
-    get_uc_all_catalogs_summary
+    get_uc_all_catalogs_summary,
+    validate_table_name
 )
 
 
@@ -111,10 +112,10 @@ async def create_view(
         sql_query: The SELECT statement that defines the view.
         replace_if_exists: If True, uses CREATE OR REPLACE VIEW. Defaults to False.
     """
-    # Validate view_name format (should be catalog.schema.view)
-    parts = view_name.split(".")
-    if len(parts) != 3:
-        return f"Invalid view name '{view_name}'. Expected format: catalog.schema.view_name"
+    # Validate view_name format to prevent SQL injection
+    is_valid, error_msg = validate_table_name(view_name)
+    if not is_valid:
+        return f"Invalid view name: {error_msg}"
 
     # Construct CREATE VIEW statement
     create_stmt = "CREATE OR REPLACE VIEW" if replace_if_exists else "CREATE VIEW"
@@ -156,10 +157,10 @@ async def save_query_results(
         sql_query: The SELECT statement whose results will be saved.
         comment: Optional description of the query purpose or context.
     """
-    # Validate table_name format (should be catalog.schema.table)
-    parts = table_name.split(".")
-    if len(parts) != 3:
-        return f"Invalid table name '{table_name}'. Expected format: catalog.schema.table_name"
+    # Validate table_name format to prevent SQL injection
+    is_valid, error_msg = validate_table_name(table_name)
+    if not is_valid:
+        return f"Invalid table name: {error_msg}"
 
     # Escape single quotes in SQL for storage in TBLPROPERTIES (SQL standard: ' -> '')
     escaped_sql = sql_query.replace("'", "''")
@@ -221,17 +222,19 @@ async def rename_table(
         old_table_name: Current fully qualified table name (catalog.schema.table_name).
         new_table_name: New fully qualified table name (catalog.schema.table_name).
     """
-    # Validate old_table_name format
-    old_parts = old_table_name.split(".")
-    if len(old_parts) != 3:
-        return f"Invalid old table name '{old_table_name}'. Expected format: catalog.schema.table_name"
+    # Validate old_table_name format to prevent SQL injection
+    is_valid, error_msg = validate_table_name(old_table_name)
+    if not is_valid:
+        return f"Invalid old table name: {error_msg}"
 
-    # Validate new_table_name format
-    new_parts = new_table_name.split(".")
-    if len(new_parts) != 3:
-        return f"Invalid new table name '{new_table_name}'. Expected format: catalog.schema.table_name"
+    # Validate new_table_name format to prevent SQL injection
+    is_valid, error_msg = validate_table_name(new_table_name)
+    if not is_valid:
+        return f"Invalid new table name: {error_msg}"
 
     # Verify both tables are in the same schema
+    old_parts = old_table_name.split(".")
+    new_parts = new_table_name.split(".")
     if old_parts[0] != new_parts[0] or old_parts[1] != new_parts[1]:
         return f"Cannot rename across schemas. Both tables must be in the same catalog.schema."
 

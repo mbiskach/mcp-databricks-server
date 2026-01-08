@@ -6,6 +6,7 @@ from typing import Dict, Any, List
 import os
 import json
 import time
+import re
 from dotenv import load_dotenv
 
 # Load environment variables from .env file when the module is imported
@@ -46,6 +47,34 @@ sdk_client = WorkspaceClient(config=sdk_config)
 # Cache for job information to avoid redundant API calls
 _job_cache = {}
 _notebook_cache = {}
+
+# Pattern for valid SQL identifiers (alphanumeric + underscore, must start with letter or underscore)
+_IDENTIFIER_PATTERN = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+
+def validate_table_name(table_full_name: str) -> tuple[bool, str | None]:
+    """
+    Validates that a table name is a safe, fully qualified identifier.
+    Prevents SQL injection by ensuring only valid identifier characters are used.
+
+    Returns (is_valid, error_message).
+    """
+    if not table_full_name or not isinstance(table_full_name, str):
+        return False, "Table name must be a non-empty string"
+
+    parts = table_full_name.split(".")
+    if len(parts) != 3:
+        return False, f"Table name must be fully qualified (catalog.schema.table), got: {table_full_name}"
+
+    for i, part in enumerate(parts):
+        part_names = ["catalog", "schema", "table"]
+        if not part:
+            return False, f"Empty {part_names[i]} name in: {table_full_name}"
+        if not _IDENTIFIER_PATTERN.match(part):
+            return False, f"Invalid {part_names[i]} name '{part}': must contain only alphanumeric characters and underscores, and start with a letter or underscore"
+
+    return True, None
+
 
 def _format_column_details_md(columns: List[ColumnInfo]) -> List[str]:
     """
@@ -266,19 +295,24 @@ def _get_table_lineage(table_full_name: str) -> Dict[str, Any]:
     Retrieves table lineage information for a given table using the global SDK client
     and global SQL warehouse ID. Now includes notebook and job information with enhanced details.
     """
-    if not DATABRICKS_SQL_WAREHOUSE_ID: # Check before attempting query
+    if not DATABRICKS_SQL_WAREHOUSE_ID:
         return {"status": "error", "error": "DATABRICKS_SQL_WAREHOUSE_ID is not set. Cannot fetch lineage."}
 
+    # Validate table name to prevent SQL injection
+    is_valid, error_msg = validate_table_name(table_full_name)
+    if not is_valid:
+        return {"status": "error", "error": f"Invalid table name: {error_msg}"}
+
+    # Safe to interpolate after validation - all parts are valid identifiers
     lineage_sql_query = f"""
-    SELECT source_table_full_name, target_table_full_name, entity_type, entity_id, 
+    SELECT source_table_full_name, target_table_full_name, entity_type, entity_id,
            entity_run_id, entity_metadata, created_by, event_time
     FROM system.access.table_lineage
     WHERE source_table_full_name = '{table_full_name}' OR target_table_full_name = '{table_full_name}'
     ORDER BY event_time DESC LIMIT 100;
     """
     print(f"Fetching and processing lineage for table: {table_full_name}")
-    # execute_databricks_sql will now use the global warehouse_id
-    raw_lineage_output = execute_databricks_sql(lineage_sql_query, wait_timeout='50s') 
+    raw_lineage_output = execute_databricks_sql(lineage_sql_query, wait_timeout='50s')
     return _process_lineage_results(raw_lineage_output, table_full_name)
 
 def _format_single_table_md(table_info: TableInfo, base_heading_level: int, display_columns: bool) -> List[str]:
