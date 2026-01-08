@@ -140,6 +140,73 @@ async def create_view(
 
 
 @mcp.tool()
+async def save_query_results(
+    table_name: str,
+    sql_query: str,
+    comment: Optional[str] = None
+) -> str:
+    """
+    Creates a table from a SQL query, saving both the results and the original query.
+
+    Use this tool to snapshot query results for later analysis or reporting.
+    The original SQL query is stored in a table property for reproducibility.
+
+    Args:
+        table_name: Fully qualified table name (catalog.schema.table_name).
+        sql_query: The SELECT statement whose results will be saved.
+        comment: Optional description of the query purpose or context.
+    """
+    # Validate table_name format (should be catalog.schema.table)
+    parts = table_name.split(".")
+    if len(parts) != 3:
+        return f"Invalid table name '{table_name}'. Expected format: catalog.schema.table_name"
+
+    # Escape single quotes in SQL for storage in TBLPROPERTIES (SQL standard: ' -> '')
+    escaped_sql = sql_query.replace("'", "''")
+
+    # Build TBLPROPERTIES
+    properties = [f"'source_query' = '{escaped_sql}'"]
+    if comment:
+        escaped_comment = comment.replace("'", "''")
+        properties.append(f"'comment' = '{escaped_comment}'")
+
+    tblproperties = f"TBLPROPERTIES ({', '.join(properties)})"
+
+    # Construct CTAS statement
+    full_sql = f"CREATE TABLE {table_name} {tblproperties} AS {sql_query}"
+
+    try:
+        sdk_result = await asyncio.to_thread(execute_databricks_sql, sql_query=full_sql)
+
+        status = sdk_result.get("status")
+        if status == "success":
+            # Get actual row count from the created table
+            count_result = await asyncio.to_thread(
+                execute_databricks_sql,
+                sql_query=f"SELECT COUNT(*) as cnt FROM {table_name}"
+            )
+            row_count = "unknown"
+            if count_result.get("status") == "success":
+                data = count_result.get("data", [])
+                if data:
+                    row_count = data[0].get("cnt", "unknown")
+            msg = f"Table '{table_name}' created successfully with {row_count} rows.\nOriginal query stored in table property 'source_query'."
+            if comment:
+                msg += f"\nTable comment: {comment}"
+            return msg
+        elif status == "failed":
+            error_message = sdk_result.get("error", "Unknown error.")
+            details = sdk_result.get("details", "")
+            return f"Failed to create table: {error_message}\nDetails: {details}"
+        else:
+            error_message = sdk_result.get("error", "Unknown error.")
+            return f"Error creating table: {error_message}"
+
+    except Exception as e:
+        return f"An unexpected error occurred while creating table: {str(e)}"
+
+
+@mcp.tool()
 async def describe_uc_table(full_table_name: str, include_lineage: Optional[bool] = False) -> str:
     """
     Provides a detailed description of a specific Unity Catalog table.

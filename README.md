@@ -108,6 +108,14 @@ The server provides the following tools for navigating and understanding your Un
         *   `sql_query`: The SELECT statement that defines the view.
         *   `replace_if_exists`: If True, uses CREATE OR REPLACE VIEW. Defaults to False.
 
+7.  `save_query_results(table_name: str, sql_query: str, comment: Optional[str] = None) -> str`
+    *   **Description**: Creates a table from a SQL query, saving both the results and the original query.
+    *   **When to use**: To snapshot query results for later analysis or reporting. The original SQL query is stored in a table property for reproducibility.
+    *   **Args**:
+        *   `table_name`: Fully qualified table name (catalog.schema.table_name).
+        *   `sql_query`: The SELECT statement whose results will be saved.
+        *   `comment`: Optional description of the query purpose or context.
+
 ## Setup
 
 ### System Requirements
