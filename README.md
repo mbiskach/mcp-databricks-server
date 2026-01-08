@@ -116,6 +116,13 @@ The server provides the following tools for navigating and understanding your Un
         *   `sql_query`: The SELECT statement whose results will be saved.
         *   `comment`: Optional description of the query purpose or context.
 
+8.  `rename_table(old_table_name: str, new_table_name: str) -> str`
+    *   **Description**: Renames a table in Unity Catalog.
+    *   **When to use**: To rename an existing table. Both names must be fully qualified and in the same schema.
+    *   **Args**:
+        *   `old_table_name`: Current fully qualified table name (catalog.schema.table_name).
+        *   `new_table_name`: New fully qualified table name (catalog.schema.table_name).
+
 ## Setup
 
 ### System Requirements

@@ -207,6 +207,56 @@ async def save_query_results(
 
 
 @mcp.tool()
+async def rename_table(
+    old_table_name: str,
+    new_table_name: str
+) -> str:
+    """
+    Renames a table in Unity Catalog.
+
+    Use this tool to rename an existing table. Both the old and new names must be
+    fully qualified (catalog.schema.table_name) and in the same schema.
+
+    Args:
+        old_table_name: Current fully qualified table name (catalog.schema.table_name).
+        new_table_name: New fully qualified table name (catalog.schema.table_name).
+    """
+    # Validate old_table_name format
+    old_parts = old_table_name.split(".")
+    if len(old_parts) != 3:
+        return f"Invalid old table name '{old_table_name}'. Expected format: catalog.schema.table_name"
+
+    # Validate new_table_name format
+    new_parts = new_table_name.split(".")
+    if len(new_parts) != 3:
+        return f"Invalid new table name '{new_table_name}'. Expected format: catalog.schema.table_name"
+
+    # Verify both tables are in the same schema
+    if old_parts[0] != new_parts[0] or old_parts[1] != new_parts[1]:
+        return f"Cannot rename across schemas. Both tables must be in the same catalog.schema."
+
+    # Construct ALTER TABLE RENAME statement
+    full_sql = f"ALTER TABLE {old_table_name} RENAME TO {new_table_name}"
+
+    try:
+        sdk_result = await asyncio.to_thread(execute_databricks_sql, sql_query=full_sql)
+
+        status = sdk_result.get("status")
+        if status == "success":
+            return f"Table renamed from '{old_table_name}' to '{new_table_name}' successfully."
+        elif status == "failed":
+            error_message = sdk_result.get("error", "Unknown error.")
+            details = sdk_result.get("details", "")
+            return f"Failed to rename table: {error_message}\nDetails: {details}"
+        else:
+            error_message = sdk_result.get("error", "Unknown error.")
+            return f"Error renaming table: {error_message}"
+
+    except Exception as e:
+        return f"An unexpected error occurred while renaming table: {str(e)}"
+
+
+@mcp.tool()
 async def describe_uc_table(full_table_name: str, include_lineage: Optional[bool] = False) -> str:
     """
     Provides a detailed description of a specific Unity Catalog table.
