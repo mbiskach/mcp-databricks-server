@@ -1,5 +1,7 @@
 from typing import Optional
 import asyncio
+import os
+import re
 from mcp.server.fastmcp import FastMCP
 from databricks_formatter import format_query_results
 from databricks_sdk_utils import (
@@ -11,20 +13,65 @@ from databricks_sdk_utils import (
 )
 
 
+# SQL query validation
+DEFAULT_ALLOWED_OPERATIONS = "SELECT,SHOW,DESCRIBE,WITH,EXPLAIN"
+
+
+def get_allowed_operations() -> set[str]:
+    """Load allowed SQL operations from environment or use defaults."""
+    ops = os.getenv("SQL_ALLOWED_OPERATIONS", DEFAULT_ALLOWED_OPERATIONS)
+    return {op.strip().upper() for op in ops.split(",") if op.strip()}
+
+
+def validate_sql_query(sql: str) -> tuple[bool, str | None]:
+    """
+    Validate that SQL query starts with an allowed operation.
+    Returns (is_valid, error_message).
+    """
+    allowed = get_allowed_operations()
+
+    # Normalize: strip whitespace and remove leading SQL comments
+    normalized = sql.strip()
+    # Remove -- style comments at start
+    while normalized.startswith("--"):
+        normalized = normalized.split("\n", 1)[-1].strip()
+    # Remove /* */ style comments at start
+    normalized = re.sub(r"^/\*.*?\*/\s*", "", normalized, flags=re.DOTALL).strip()
+
+    if not normalized:
+        return False, "Empty SQL query"
+
+    # Extract first word (the operation)
+    first_word = normalized.split()[0].upper() if normalized.split() else ""
+
+    if first_word not in allowed:
+        return False, f"SQL operation '{first_word}' is not allowed. Allowed operations: {', '.join(sorted(allowed))}"
+
+    return True, None
+
+
 mcp = FastMCP("databricks")
 
 @mcp.tool()
 async def execute_sql_query(sql: str) -> str:
     """
     Executes a given SQL query against the Databricks SQL warehouse and returns the formatted results.
-    
+
     Use this tool when you need to run specific SQL queries, such as SELECT, SHOW, or other DQL statements.
     This is ideal for targeted data retrieval or for queries that are too complex for the structured description tools.
     The results are returned in a human-readable, Markdown-like table format.
 
+    By default, only read-only operations (SELECT, SHOW, DESCRIBE, WITH, EXPLAIN) are allowed.
+    This can be configured via the SQL_ALLOWED_OPERATIONS environment variable.
+
     Args:
         sql: The complete SQL query string to execute.
     """
+    # Validate query before execution
+    is_valid, error_msg = validate_sql_query(sql)
+    if not is_valid:
+        return f"Query Rejected: {error_msg}"
+
     try:
         sdk_result = await asyncio.to_thread(execute_databricks_sql, sql_query=sql)
         

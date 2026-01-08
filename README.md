@@ -96,6 +96,7 @@ The server provides the following tools for navigating and understanding your Un
     *   **Note**: This is the same tool listed under "Core Capabilities" but is repeated here in the context of a typical agent workflow involving UC exploration followed by querying.
     *   **Description**: Executes a given SQL query against the Databricks SQL warehouse and returns the formatted results.
     *   **When to use**: When you need to run specific SQL queries, such as SELECT, SHOW, or other DQL statements.
+    *   **Security**: By default, only read-only operations (`SELECT`, `SHOW`, `DESCRIBE`, `WITH`, `EXPLAIN`) are allowed. Configure `SQL_ALLOWED_OPERATIONS` environment variable to modify.
     *   **Args**:
         *   `sql`: The complete SQL query string to execute.
 
@@ -130,6 +131,9 @@ uv pip install -r requirements.txt
     DATABRICKS_HOST="your-databricks-instance.cloud.databricks.com"
     DATABRICKS_TOKEN="your-databricks-personal-access-token"
     DATABRICKS_SQL_WAREHOUSE_ID="your-sql-warehouse-id"
+
+    # Optional: Configure allowed SQL operations (default: SELECT,SHOW,DESCRIBE,WITH,EXPLAIN)
+    SQL_ALLOWED_OPERATIONS="SELECT,SHOW,DESCRIBE,WITH,EXPLAIN"
     ```
 
     Option 2: Setting environment variables directly
