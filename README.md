@@ -100,6 +100,14 @@ The server provides the following tools for navigating and understanding your Un
     *   **Args**:
         *   `sql`: The complete SQL query string to execute.
 
+6.  `create_view(view_name: str, sql_query: str, replace_if_exists: Optional[bool] = False) -> str`
+    *   **Description**: Creates a view in Unity Catalog from a SQL query.
+    *   **When to use**: When you need to create a reusable view that encapsulates a SQL query. Views are virtual tables that execute the underlying query when accessed.
+    *   **Args**:
+        *   `view_name`: Fully qualified view name (catalog.schema.view_name).
+        *   `sql_query`: The SELECT statement that defines the view.
+        *   `replace_if_exists`: If True, uses CREATE OR REPLACE VIEW. Defaults to False.
+
 ## Setup
 
 ### System Requirements

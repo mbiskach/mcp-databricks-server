@@ -95,6 +95,51 @@ async def execute_sql_query(sql: str) -> str:
 
 
 @mcp.tool()
+async def create_view(
+    view_name: str,
+    sql_query: str,
+    replace_if_exists: Optional[bool] = False
+) -> str:
+    """
+    Creates a view in Unity Catalog from a SQL query.
+
+    Use this tool when you need to create a reusable view that encapsulates a SQL query.
+    Views are virtual tables that execute the underlying query when accessed.
+
+    Args:
+        view_name: Fully qualified view name (catalog.schema.view_name).
+        sql_query: The SELECT statement that defines the view.
+        replace_if_exists: If True, uses CREATE OR REPLACE VIEW. Defaults to False.
+    """
+    # Validate view_name format (should be catalog.schema.view)
+    parts = view_name.split(".")
+    if len(parts) != 3:
+        return f"Invalid view name '{view_name}'. Expected format: catalog.schema.view_name"
+
+    # Construct CREATE VIEW statement
+    create_stmt = "CREATE OR REPLACE VIEW" if replace_if_exists else "CREATE VIEW"
+    full_sql = f"{create_stmt} {view_name} AS {sql_query}"
+
+    try:
+        sdk_result = await asyncio.to_thread(execute_databricks_sql, sql_query=full_sql)
+
+        status = sdk_result.get("status")
+        if status == "success":
+            action = "replaced" if replace_if_exists else "created"
+            return f"View '{view_name}' {action} successfully."
+        elif status == "failed":
+            error_message = sdk_result.get("error", "Unknown error.")
+            details = sdk_result.get("details", "")
+            return f"Failed to create view: {error_message}\nDetails: {details}"
+        else:
+            error_message = sdk_result.get("error", "Unknown error.")
+            return f"Error creating view: {error_message}"
+
+    except Exception as e:
+        return f"An unexpected error occurred while creating view: {str(e)}"
+
+
+@mcp.tool()
 async def describe_uc_table(full_table_name: str, include_lineage: Optional[bool] = False) -> str:
     """
     Provides a detailed description of a specific Unity Catalog table.
