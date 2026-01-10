@@ -8,7 +8,8 @@ from databricks_sdk_utils import (
     get_uc_schema_details,
     execute_databricks_sql,
     get_uc_all_catalogs_summary,
-    validate_table_name
+    validate_table_name,
+    get_saved_queries_list
 )
 from sql_validation import validate_sql_query, validate_select_query
 
@@ -337,7 +338,7 @@ async def describe_uc_schema(catalog_name: str, schema_name: str, include_column
 async def list_uc_catalogs() -> str:
     """
     Lists all available Unity Catalogs with their names, descriptions, and types.
-    
+
     Use this tool as a starting point to discover available data sources when you don't know specific catalog names.
     It provides a high-level overview of all accessible catalogs in the workspace.
     The output is formatted in Markdown.
@@ -349,6 +350,35 @@ async def list_uc_catalogs() -> str:
         return f"Error initializing Databricks SDK utilities: {str(e)}. Please ensure DATABRICKS_HOST and DATABRICKS_TOKEN are set."
     except Exception as e:
         return f"Error listing catalogs: {str(e)}"
+
+
+@mcp.tool()
+async def list_saved_queries(limit: int = 100) -> str:
+    """
+    Lists all saved queries (tables created with save_query_results).
+
+    Use this tool to discover previously saved query results along with the original SQL
+    that generated them. This is useful for:
+    - Finding saved analyses and reports
+    - Understanding what queries generated specific result tables
+    - Auditing data lineage from query snapshots
+
+    Searches catalogs configured in SAVED_QUERIES_CATALOGS environment variable.
+
+    Args:
+        limit: Maximum number of results to return (default: 100).
+    """
+    try:
+        result_markdown = await asyncio.to_thread(
+            get_saved_queries_list,
+            limit=limit
+        )
+        return result_markdown
+    except ImportError as e:
+        return f"Error initializing Databricks SDK utilities: {str(e)}. Please ensure DATABRICKS_HOST and DATABRICKS_TOKEN are set."
+    except Exception as e:
+        return f"Error listing saved queries: {str(e)}"
+
 
 if __name__ == "__main__":
     mcp.run(transport='stdio')

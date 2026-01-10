@@ -123,6 +123,13 @@ The server provides the following tools for navigating and understanding your Un
         *   `old_table_name`: Current fully qualified table name (catalog.schema.table_name).
         *   `new_table_name`: New fully qualified table name (catalog.schema.table_name).
 
+9.  `list_saved_queries(limit: int = 100) -> str`
+    *   **Description**: Lists all saved queries (tables created with `save_query_results`).
+    *   **When to use**: To discover previously saved query results along with the original SQL that generated them. Useful for finding saved analyses, understanding query provenance, and auditing data lineage from query snapshots.
+    *   **Configuration**: Requires `SAVED_QUERIES_CATALOGS` environment variable (comma-separated list of catalogs to search).
+    *   **Args**:
+        *   `limit`: Maximum number of results to return (default: 100).
+
 ## Setup
 
 ### System Requirements
@@ -157,6 +164,9 @@ uv pip install -r requirements.txt
 
     # Optional: Configure allowed SQL operations (default: SELECT,SHOW,DESCRIBE,EXPLAIN)
     SQL_ALLOWED_OPERATIONS="SELECT,SHOW,DESCRIBE,EXPLAIN"
+
+    # Optional: Catalogs to search for saved queries (used by list_saved_queries)
+    SAVED_QUERIES_CATALOGS="catalog1,catalog2"
     ```
 
     Option 2: Setting environment variables directly

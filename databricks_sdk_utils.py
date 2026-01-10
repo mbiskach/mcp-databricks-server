@@ -2,7 +2,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.core import Config
 from databricks.sdk.service.catalog import TableInfo, SchemaInfo, ColumnInfo, CatalogInfo
 from databricks.sdk.service.sql import StatementResponse, StatementState
-from typing import Dict, Any, List
+from typing import Dict, Any, List, TypedDict
 import os
 import json
 import time
@@ -14,6 +14,7 @@ load_dotenv()
 
 DATABRICKS_HOST = os.environ.get("DATABRICKS_HOST")
 DATABRICKS_SQL_WAREHOUSE_ID = os.environ.get("DATABRICKS_SQL_WAREHOUSE_ID")
+SAVED_QUERIES_CATALOGS = os.environ.get("SAVED_QUERIES_CATALOGS", "")
 
 # Auth: PAT (legacy) or OAuth M2M (recommended)
 DATABRICKS_TOKEN = os.environ.get("DATABRICKS_TOKEN")
@@ -50,6 +51,14 @@ _notebook_cache = {}
 
 # Pattern for valid SQL identifiers (alphanumeric + underscore, must start with letter or underscore)
 _IDENTIFIER_PATTERN = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+
+class SavedQueryInfo(TypedDict):
+    """Info about a table created by save_query_results."""
+    full_name: str | None
+    source_query: str
+    comment: str | None
+    created_at: int | None
 
 
 def validate_table_name(table_full_name: str) -> tuple[bool, str | None]:
@@ -173,7 +182,6 @@ def _format_notebook_info_optimized(notebook_info: Dict[str, Any]) -> str:
     Formats notebook information using pre-resolved data.
     """
     lines = []
-    
     if notebook_info['notebook_path'].startswith('/'):
         lines.append(f"**`{notebook_info['notebook_name']}`**")
         lines.append(f"  - **Path**: `{notebook_info['notebook_path']}`")
@@ -606,6 +614,191 @@ def get_uc_all_catalogs_summary() -> str:
 ```
 {error_message}
 ```"""
-    
+
     return "\n".join(markdown_parts)
 
+
+def _get_saved_queries_catalogs() -> tuple[list[str], str | None]:
+    """
+    Parse SAVED_QUERIES_CATALOGS env var.
+    Returns (catalogs_list, error_message).
+    """
+    catalogs = [c.strip() for c in SAVED_QUERIES_CATALOGS.split(",") if c.strip()]
+
+    if not catalogs:
+        error = """# Saved Queries
+
+**Configuration Required**
+
+The `SAVED_QUERIES_CATALOGS` environment variable is not set.
+
+To use this tool, add to your `.env` file:
+```
+SAVED_QUERIES_CATALOGS=catalog1,catalog2
+```"""
+        return [], error
+
+    return catalogs, None
+
+
+def _extract_saved_query_from_table(table_info: TableInfo) -> SavedQueryInfo | None:
+    """
+    Extract saved query info from a table if it has 'source_query' property.
+    Returns SavedQueryInfo or None if not a saved query table.
+    """
+    if not table_info.properties or 'source_query' not in table_info.properties:
+        return None
+
+    return {
+        'full_name': table_info.full_name,
+        'source_query': table_info.properties.get('source_query', ''),
+        'comment': table_info.properties.get('comment') or table_info.comment,
+        'created_at': table_info.created_at,
+    }
+
+
+def _find_saved_queries_in_schema(catalog_name: str, schema_name: str) -> list[SavedQueryInfo]:
+    """
+    Find all tables with 'source_query' property in a single schema.
+    """
+    results: list[SavedQueryInfo] = []
+    try:
+        tables_iterable = sdk_client.tables.list(
+            catalog_name=catalog_name,
+            schema_name=schema_name
+        )
+        for table_info in tables_iterable:
+            saved_query = _extract_saved_query_from_table(table_info)
+            if saved_query:
+                results.append(saved_query)
+    except Exception as e:
+        print(f"Warning: Error listing tables in {catalog_name}.{schema_name}: {e}")
+
+    return results
+
+
+def _find_saved_queries_in_catalog(catalog_name: str, limit: int, current_count: int) -> tuple[list[SavedQueryInfo], str | None]:
+    """
+    Find saved queries in all schemas of a catalog, respecting limit.
+    Returns (results, error_message).
+    """
+    results: list[SavedQueryInfo] = []
+    remaining = limit - current_count
+
+    try:
+        schemas_iterable = sdk_client.schemas.list(catalog_name=catalog_name)
+        for schema_info in schemas_iterable:
+            if len(results) >= remaining:
+                break
+
+            schema_name = schema_info.name
+            if not schema_name:
+                continue
+
+            schema_results = _find_saved_queries_in_schema(catalog_name, schema_name)
+            for sq in schema_results:
+                if len(results) >= remaining:
+                    break
+                results.append(sq)
+
+    except Exception as e:
+        error = f"Error accessing catalog `{catalog_name}`: {str(e)}"
+        print(f"Warning: {error}")
+        return results, error
+
+    return results, None
+
+
+def _find_tables_with_source_query(catalogs: list[str], limit: int) -> tuple[list[SavedQueryInfo], list[str]]:
+    """
+    Search catalogs for tables with 'source_query' property.
+    Returns (saved_queries_list, errors_list).
+    """
+    saved_queries: list[SavedQueryInfo] = []
+    errors: list[str] = []
+
+    for catalog_name in catalogs:
+        if len(saved_queries) >= limit:
+            break
+
+        catalog_results, error = _find_saved_queries_in_catalog(
+            catalog_name, limit, len(saved_queries)
+        )
+        saved_queries.extend(catalog_results)
+        if error:
+            errors.append(error)
+
+    return saved_queries, errors
+
+
+def _format_saved_queries_markdown(
+    saved_queries: list[SavedQueryInfo],
+    catalogs: list[str],
+    errors: list[str],
+    limit: int
+) -> str:
+    """
+    Format saved queries as Markdown.
+    """
+    from datetime import datetime
+
+    markdown_parts = ["# Saved Queries", ""]
+
+    if not saved_queries:
+        catalogs_searched = ", ".join(f"`{c}`" for c in catalogs)
+        markdown_parts.append(f"No saved queries found in catalogs: {catalogs_searched}")
+        if errors:
+            markdown_parts.extend(["", "**Errors encountered:**"])
+            for error in errors:
+                markdown_parts.append(f"- {error}")
+        return "\n".join(markdown_parts)
+
+    markdown_parts.append(f"Found {len(saved_queries)} saved query table(s):")
+    markdown_parts.append("")
+
+    for sq in saved_queries:
+        markdown_parts.append(f"## `{sq['full_name']}`")
+
+        if sq['created_at']:
+            try:
+                created_dt = datetime.fromtimestamp(sq['created_at'] / 1000)
+                markdown_parts.append(f"**Created**: {created_dt.strftime('%Y-%m-%d %H:%M:%S')}")
+            except (OSError, ValueError):
+                pass
+
+        if sq['comment']:
+            markdown_parts.append(f"**Comment**: {sq['comment']}")
+
+        markdown_parts.append("")
+        markdown_parts.append("**Source Query**:")
+        markdown_parts.append("```sql")
+        markdown_parts.append(sq['source_query'])
+        markdown_parts.append("```")
+        markdown_parts.append("")
+
+    if len(saved_queries) >= limit:
+        markdown_parts.append(f"*Results limited to {limit} tables. Increase limit parameter to see more.*")
+
+    if errors:
+        markdown_parts.extend(["", "**Warnings:**"])
+        for error in errors:
+            markdown_parts.append(f"- {error}")
+
+    return "\n".join(markdown_parts)
+
+
+def get_saved_queries_list(limit: int = 100) -> str:
+    """
+    Lists tables that have a 'source_query' property (created by save_query_results).
+    Searches catalogs configured in SAVED_QUERIES_CATALOGS environment variable.
+
+    Args:
+        limit: Maximum number of results to return.
+    """
+    catalogs, error = _get_saved_queries_catalogs()
+    if error:
+        return error
+
+    saved_queries, errors = _find_tables_with_source_query(catalogs, limit)
+
+    return _format_saved_queries_markdown(saved_queries, catalogs, errors, limit)
